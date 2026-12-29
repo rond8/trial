@@ -51,41 +51,7 @@ const ICONS = {
   spark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/></svg>'
 };
 
-/* ---------- radio data ---------- */
-const TRACKS = [
-  { t: "Ilaw sa Kanto", a: "Banda ng Tabi-tabi", d: 214 },
-  { t: "Sabay Tayong Uuwi", a: "Lunes Hanggang Linggo", d: 198 },
-  { t: "Taguig Sa Hatinggabi", a: "Mara Santelices", d: 243 },
-  { t: "Kape at Ulan", a: "Dalawang Tasa", d: 187 },
-  { t: "Walang Signal", a: "Estero Kids", d: 226 },
-  { t: "Bagong Umaga", a: "Tonyo at ang mga Kapatid", d: 205 },
-  { t: "Tricycle Blues", a: "Banda ng Tabi-tabi", d: 259 },
-  { t: "Huling Biyahe", a: "Sampaguita Static", d: 212 }
-];
-const TOTAL = TRACKS.reduce((sum, track) => sum + track.d, 0);
-const SCHED = {
-  wk: [
-    [0, 6, "Hatinggabi Loop", "AutoDJ", "Non-stop OPM and indie, no talk."],
-    [6, 9, "Umaga Tambay", "DJ Mara", "News, traffic, and your morning requests."],
-    [9, 12, "Bagong Tugtog", "DJ Kiko", "New local releases and demo submissions."],
-    [12, 15, "Tanghalian Mix", "AutoDJ", "Lunch break playlist."],
-    [15, 18, "Hapon sa Kanto", "DJ Bong", "Request hour and community shoutouts."],
-    [18, 21, "Gig Guide Live", "DJ Mara", "This week's gigs, interviews with bands."],
-    [21, 24, "Gabi ng Banda", "DJ Tonyo", "Live sessions and full band sets."]
-  ],
-  sat: [
-    [0, 8, "Hatinggabi Loop", "AutoDJ", "Non-stop OPM and indie."],
-    [8, 12, "Sabado Sessions", "DJ Kiko", "Recorded live sessions from local bands."],
-    [12, 18, "Request Hour", "DJ Bong", "Text, post, or call in."],
-    [18, 24, "Gabi ng Banda", "DJ Tonyo", "Saturday night live set."]
-  ],
-  sun: [
-    [0, 9, "Hatinggabi Loop", "AutoDJ", "Non-stop OPM and indie."],
-    [9, 13, "Tula at Tugtog", "DJ Mara", "Spoken word and acoustic."],
-    [13, 20, "Linggo Mix", "AutoDJ", "Slow Sunday playlist."],
-    [20, 24, "Top 10 ng Tambayan", "DJ Kiko", "Chosen by listeners."]
-  ]
-};
+/* ---------- schedule (edited in Control room > Site content) ---------- */
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const COLORS = ["#c2410c", "#0f766e", "#6d28d9", "#be123c", "#1d4ed8", "#4d7c0f", "#a16207"];
 const PARTNER_KINDS = [
@@ -95,18 +61,6 @@ const PARTNER_KINDS = [
   ["sponsor", "Sponsor"],
   ["program", "Program partner"]
 ];
-// Built-in partners shown on the Partners page (logos live in assets/partners/).
-// Partners added through the control room are listed first; these follow.
-const STATIC_PARTNERS = [
-  { id: "static-ink-pushers", name: "Ink Pushers", kind: "community", about: "", url: "", logo: "assets/partners/ink-pushers.webp", featured: false },
-  { id: "static-pitik-ni-berto", name: "Pitik ni Berto", kind: "media", about: "Street photographer.", url: "", logo: "assets/partners/pitik-ni-berto.webp", featured: false },
-  { id: "static-kakokey-gaming", name: "Kakokey Gaming", kind: "community", about: "Gaming content creators.", url: "", logo: "assets/partners/kakokey-gaming.webp", featured: false }
-];
-function allPartners() {
-  const live = S.partners || [];
-  const names = new Set(live.map((partner) => String(partner.name || "").trim().toLowerCase()));
-  return live.concat(STATIC_PARTNERS.filter((partner) => !names.has(partner.name.toLowerCase())));
-}
 const CONTENT_KINDS = [
   ["short_film", "Short film"],
   ["music", "Music"],
@@ -138,7 +92,7 @@ const PAGES = {
 const META = {
   home: {
     title: "Kalye at Kultura Radyo — Independent radio & culture from Taguig",
-    desc: "Kalye at Kultura Radyo is an independent online radio station and creative collective from Taguig City. Listen live 24/7, discover gigs, and join the community."
+    desc: "Kalye at Kultura Radyo is an independent online radio station and creative collective from Taguig City. Listen live, discover gigs, and join the community."
   },
   schedule: {
     title: "Program schedule — Kalye at Kultura Radyo",
@@ -187,6 +141,7 @@ let openGroup = params.get("group") || "";
 let eventFilter = "upcoming";
 let contentFilter = "all";
 let partnerEdit = null;
+let contentEdit = null;
 let cap = null;
 let audio = null;
 let authSyncTimer = null;
@@ -259,7 +214,8 @@ function emptyState() {
     station: {
       live: false,
       liveBy: "",
-      bitrate: "192",
+      site: {},
+      liveUrl: "",
       mount: "",
       autodj: true,
       spam: true,
@@ -499,33 +455,38 @@ function fmt(seconds) {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
+function daySlots(day) {
+  const sched = S?.station?.site?.schedule || {};
+  return parseSlots(day === 6 ? sched.sat : day === 0 ? sched.sun : sched.wk);
+}
+
+/* One show per line: 6-9 | Title | Host | Description */
+function parseSlots(text) {
+  return String(text || "").split("\n").map((line) => {
+    const [time, title, host, about] = line.split("|").map((part) => part.trim());
+    const match = /^(\d{1,2})\s*-\s*(\d{1,2})$/.exec(time || "");
+    if (!match || !title) return null;
+    const start = Number(match[1]), end = Number(match[2]);
+    return start < end && end <= 24 ? [start, end, title, host || "", about || ""] : null;
+  }).filter(Boolean).sort((a, b) => a[0] - b[0]);
+}
+
 function program(date = new Date()) {
-  const day = date.getDay();
-  const list = day === 6 ? SCHED.sat : day === 0 ? SCHED.sun : SCHED.wk;
   const hour = date.getHours();
-  return list.find((slot) => hour >= slot[0] && hour < slot[1]) || list[0];
+  return daySlots(date.getDay()).find((slot) => hour >= slot[0] && hour < slot[1]) || null;
 }
 
-function track() {
-  const seconds = (now() / 1000) % TOTAL;
-  let accumulated = 0;
-  for (let index = 0; index < TRACKS.length; index += 1) {
-    const item = TRACKS[index];
-    if (seconds < accumulated + item.d) {
-      return {
-        index,
-        track: item,
-        elapsed: seconds - accumulated,
-        next: TRACKS[(index + 1) % TRACKS.length]
-      };
-    }
-    accumulated += item.d;
-  }
-  return { index: 0, track: TRACKS[0], elapsed: 0, next: TRACKS[1] };
+function siteText(key, fallback) {
+  return String(S?.station?.site?.[key] || "").trim() || fallback;
 }
 
-function listeners() {
-  return 128 + Math.floor((now() / 60000) % 37) + (playing ? 1 : 0);
+/* What the station is really broadcasting right now. */
+function onAir() {
+  const station = S?.station || {};
+  const show = program();
+  if (station.live) return { title: show?.[2] || "Live broadcast", sub: `${station.liveBy || "DJ"} · on air`, state: "LIVE" };
+  if (realStream()) return { title: show?.[2] || "Station stream", sub: show?.[3] || "Online radio", state: "STREAM" };
+  return { title: "Walang live ngayon", sub: show ? `Scheduled: ${show[2]}` : "Balik ka mamaya", state: "OFF AIR" };
 }
 
 function av(user, size = 40) {
@@ -660,29 +621,12 @@ function ticket(event, full = false) {
   </article>`;
 }
 
-function rulerHTML() {
-  return `<div class="ruler" style="--pos:46%" aria-hidden="true">
-    <div class="ticks"></div>
-    <span style="left:8%">88.3</span>
-    <span style="left:28%">92.1</span>
-    <span style="left:48%">96.7</span>
-    <span style="left:68%">101.9</span>
-    <span style="left:88%">107.5</span>
-    <div class="needle"></div>
-  </div>`;
-}
-
 function tickerHTML() {
-  const current = track();
-  const show = program();
-  const nextShow = program(new Date(now() + 3600000));
+  const air = onAir();
   const bits = [
-    `Now playing · ${current.track.t} — ${current.track.a}`,
-    `On air · ${show[2]} with ${show[3]}`,
-    `Next hour · ${nextShow[2]}`,
+    `${air.state} · ${air.title}`,
     ...S.events.slice(0, 2).map((event) => `${event.title} · ${fmtDate(event.date)} · ${event.place}`),
-    "Independent radio · Taguig City",
-    "Post your gig on the Events page"
+    "Independent radio · Taguig City"
   ];
   const row = bits.map((bit) => `<span>${esc(bit)}</span>`).join("");
   return `<div class="ticker" aria-hidden="true"><div class="ticker-track">${row}${row}</div></div>`;
@@ -805,7 +749,8 @@ async function sbLoad() {
     station: {
       live: !!stationRow.live,
       liveBy: stationRow.live_by || "",
-      bitrate: stationRow.bitrate || "192",
+      site: stationRow.site || {},
+      liveUrl: stationRow.live_url || "",
       mount: stationRow.mount || "",
       autodj: stationRow.autodj !== false,
       spam: stationRow.spam_filter !== false,
@@ -1015,11 +960,9 @@ function renderAuth() {
 function vHome() {
   const show = program();
   const live = !!S.station?.live;
-  const current = track();
-  const nextShow = program(new Date(now() + 3600000));
+  const air = onAir();
   const nextEvents = upcoming().slice(0, 3);
   const feed = sortedPosts().slice(0, 3);
-  const liveName = S.station?.liveBy || show[3];
   return `<main>
     <section class="hero">
       <div class="hero-in">
@@ -1027,10 +970,9 @@ function vHome() {
           <div class="hero-kicker">
             <span class="live-dot ${live ? "" : "off"}"></span>
             <span class="eyebrow">Independent radio · Taguig City</span>
-            <span class="hero-freq-mini">88.3 FM</span>
           </div>
-          <h1>Ang tunog ng <em>kalye</em>.<br>Ang boses ng <em>kultura</em>.</h1>
-          <p class="lead">Online radyo at creative collective mula sa Taguig City. Makinig 24/7, tumuklas ng gigs, at makilala ang mga artist at creatives sa bawat eksena.</p>
+          <h1>${siteText("headline", "") ? esc(siteText("headline", "")) : "Ang tunog ng <em>kalye</em>.<br>Ang boses ng <em>kultura</em>."}</h1>
+          <p class="lead">${esc(siteText("lead", "Online radyo at creative collective mula sa Taguig City. Makinig, tumuklas ng gigs, at makilala ang mga artist at creatives sa bawat eksena."))}</p>
           <div class="hero-actions">
             <button class="btn primary lg" type="button" data-act="play-big"><span data-play-icon>${playing ? ICONS.pause : ICONS.play}</span><span data-play-label>${playing ? "Pause stream" : "Listen live"}</span></button>
             ${me
@@ -1038,32 +980,18 @@ function vHome() {
               : `<button class="btn lg" type="button" data-act="signup">Join the community ${ICONS.arrow}</button>`}
           </div>
           <div class="hero-meta">
-            <div><b>24/7</b><span>On air</span></div>
-            <div><b>${listeners()}</b><span>Listening now</span></div>
             <div><b>${S.groups.length}</b><span>Community groups</span></div>
           </div>
-          ${rulerHTML()}
         </div>
         <aside class="onair" aria-label="Now playing">
           <div class="onair-top">
-            <span class="live-chip"><i></i>${live ? "Live broadcast" : "AutoDJ"}</span>
-            <span class="onair-freq">88.3<small>FM</small></span>
+            <span class="live-chip"><i></i>${air.state}</span>
           </div>
-          <div class="onair-show" id="np-show">${esc(show[2])}</div>
-          <div class="onair-host" id="np-host">${esc(live ? `${liveName} · on air` : `${show[3]} · AutoDJ`)}</div>
-          <div class="onair-track">
-            <div class="onair-track-top"><span class="label">Now playing</span><span class="mono" id="np-time">${live ? "LIVE" : `${fmt(current.elapsed)} / ${fmt(current.track.d)}`}</span></div>
-            <div class="np-title" id="np-title">${esc(current.track.t)}</div>
-            <div class="np-art" id="np-art">${esc(current.track.a)}</div>
-            <div class="bar"><i id="np-fill" style="width:${live ? 100 : ((current.elapsed / current.track.d) * 100).toFixed(1)}%"></i></div>
-            <div class="np-meta">
-              <span id="np-next">${esc(live ? show[4] : `Next: ${current.next.t} — ${current.next.a}`)}</span>
-              <span id="np-count">${listeners()} listening</span>
-            </div>
-          </div>
+          <div class="onair-show" id="np-show">${esc(air.title)}</div>
+          <div class="onair-host" id="np-host">${esc(air.sub)}</div>
           <div class="onair-actions">
             <button class="pbtn-lg" type="button" data-act="play-big" aria-label="${playing ? "Pause radio" : "Play radio"}"><span data-play-icon>${playing ? ICONS.pause : ICONS.play}</span></button>
-            <div><b data-play-state>${playing ? "You are tuned in" : "Press play to listen"}</b><small>${S.station?.bitrate || "192"} kbps · ${live ? "Live broadcast" : "AutoDJ"}</small></div>
+            <div><b data-play-state>${playing ? "You are tuned in" : "Press play to listen"}</b></div>
           </div>
           <div class="vinyl" aria-hidden="true"></div>
         </aside>
@@ -1091,22 +1019,13 @@ function vHome() {
         ${feed.length ? feed.map(postHTML).join("") : `<div class="empty"><h3>Bagong tambayan</h3><p>Wala pang post. Ikaw ang mauna.</p></div>`}
       </div>
       <aside class="stack">
-        <div class="card">
-          <div class="row"><span class="eyebrow grow" style="margin:0">On the air now</span><span class="pill sun">${live ? "Live" : "AutoDJ"}</span></div>
+        ${show ? `<div class="card">
+          <span class="eyebrow">${live ? "Live now" : "On the schedule"}</span>
           <h3 style="margin:10px 0 4px">${esc(show[2])}</h3>
-          <p class="muted small">${esc(live ? liveName : show[3])} · ${hourLabel(show[0])}–${hourLabel(show[1])}</p>
+          <p class="muted small">${esc(show[3])} · ${hourLabel(show[0])}–${hourLabel(show[1])}</p>
           <p class="small" style="margin-top:8px">${esc(show[4])}</p>
           <a class="section-link" href="schedule.html" style="margin-top:14px">Full schedule ${ICONS.arrow}</a>
-        </div>
-        <div class="card">
-          <span class="eyebrow">Station pulse</span>
-          <div class="stack" style="gap:10px">
-            <div class="row"><span class="muted grow">Shows this week</span><b class="mono">${SCHED.wk.length + SCHED.sat.length + SCHED.sun.length}</b></div>
-            <div class="row"><span class="muted grow">Community groups</span><b class="mono">${S.groups.length}</b></div>
-            <div class="row"><span class="muted grow">Upcoming events</span><b class="mono">${upcoming().length}</b></div>
-            <div class="row"><span class="muted grow">Next hour</span><b class="mono">${esc(nextShow[2])}</b></div>
-          </div>
-        </div>
+        </div>` : ""}
         <div class="card dark">
           <span class="eyebrow" style="color:var(--sun)">Join the collective</span>
           <h3>May gig ka? May demo? May kuwento?</h3>
@@ -1129,7 +1048,7 @@ function vHome() {
 }
 
 function vSchedule() {
-  const list = schedDay === 6 ? SCHED.sat : schedDay === 0 ? SCHED.sun : SCHED.wk;
+  const list = daySlots(schedDay);
   const today = new Date();
   const isToday = schedDay === today.getDay();
   const hour = today.getHours();
@@ -1139,7 +1058,7 @@ function vSchedule() {
       <div>
         <span class="eyebrow">Programming</span>
         <h1>The week on air</h1>
-        <p class="lead">Live shows, AutoDJ blocks, and community voices. All times are Philippine Standard Time (GMT+8).</p>
+        <p class="lead">Live shows and community voices. All times are Philippine Standard Time (GMT+8).</p>
       </div>
       <div class="actions"><button class="btn primary" type="button" data-act="play-big"><span data-play-icon>${playing ? ICONS.pause : ICONS.play}</span><span data-play-label>${playing ? "Pause stream" : "Listen live"}</span></button></div>
     </header>
@@ -1148,6 +1067,7 @@ function vSchedule() {
     </div>
     <div class="cols schedule-cols" style="margin-top:18px">
       <div class="sched">
+        ${list.length ? "" : `<div class="empty"><h3>Wala pang schedule</h3><p>Shows will appear here once the station adds them.</p></div>`}
         ${list.map((slot) => {
           const isNow = isToday && hour >= slot[0] && hour < slot[1];
           return `<div class="slot ${isNow ? "now" : ""}">
@@ -1157,23 +1077,16 @@ function vSchedule() {
               <p>${esc(slot[4])}</p>
               <span class="slot-host">${esc(slot[3])}</span>
             </div>
-            <span class="pill ${slot[3] === "AutoDJ" ? "" : "sun"}">${esc(slot[3])}</span>
+            <span class="pill sun" ${slot[3] ? "" : "hidden"}>${esc(slot[3])}</span>
           </div>`;
         }).join("")}
       </div>
       <aside class="stack">
-        <div class="card">
-          <span class="eyebrow">On air now</span>
+        ${show ? `<div class="card">
+          <span class="eyebrow">Scheduled now</span>
           <h3>${esc(show[2])}</h3>
           <p class="muted small" style="margin-top:4px">${esc(show[3])} · ${hourLabel(show[0])}–${hourLabel(show[1])}</p>
-          <p class="small" style="margin-top:8px">${esc(show[4])}</p>
-          <button class="btn primary sm" type="button" data-act="play-big" style="margin-top:14px"><span data-play-icon>${playing ? ICONS.pause : ICONS.play}</span><span data-play-label>${playing ? "Pause stream" : "Listen live"}</span></button>
-        </div>
-        <div class="card">
-          <span class="eyebrow">How it works</span>
-          <h3>AutoDJ between shows</h3>
-          <p class="muted small" style="margin-top:6px">When no host is live, AutoDJ runs the station playlist 24/7. DJs and admins can take over the stream from their profile.</p>
-        </div>
+        </div>` : ""}
         <div class="card dark">
           <span class="eyebrow" style="color:var(--sun)">Pitch a show</span>
           <h3>May ideya ka para sa isang programa?</h3>
@@ -1410,7 +1323,7 @@ function vCommunity() {
         <div class="card dark">
           <span class="eyebrow" style="color:var(--sun)">Station radio</span>
           <h3>Makinig habang nagbabasa</h3>
-          <p class="muted" style="margin-top:6px">The player stays with you across the site. AutoDJ runs when no host is live.</p>
+          <p class="muted" style="margin-top:6px">The player stays with you across the site. Press play when a host is live.</p>
           <button class="btn primary sm" type="button" data-act="play-big" style="margin-top:14px"><span data-play-icon>${playing ? ICONS.pause : ICONS.play}</span><span data-play-label>${playing ? "Pause stream" : "Listen live"}</span></button>
         </div>
       </aside>
@@ -1511,7 +1424,7 @@ function partnerCard(partner) {
 }
 
 function youtubeId(url) {
-  const match = String(url || "").match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/)|youtu\.be\/)([\w-]{11})/i);
+  const match = String(url || "").match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/i);
   return match ? match[1] : "";
 }
 
@@ -1543,7 +1456,7 @@ function contentCard(item) {
     </div>
     <div class="row wrap2 content-foot">
       ${item.href ? `<a class="btn sm primary" href="${esc(item.href)}">${verb} ${ICONS.arrow}</a>` : url ? `<a class="btn sm primary" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${verb} ${ICONS.arrow}</a>` : ""}
-      ${canDelete && !item.href ? `<button class="btn sm danger" type="button" data-act="cdel" data-v="${esc(item.id)}">Remove</button>` : ""}
+      ${canDelete && !item.href ? `<button class="btn sm" type="button" data-act="cedit" data-v="${esc(item.id)}">Edit</button><button class="btn sm danger" type="button" data-act="cdel" data-v="${esc(item.id)}">Remove</button>` : ""}
     </div>
   </article>`;
 }
@@ -1565,20 +1478,21 @@ function vContents() {
   const pool = library.concat(gigs);
   const filters = [["all", "All"], ["short_film", "Short films"], ["music", "Music"], ["event", "Events"]];
   const shown = contentFilter === "all" ? pool : pool.filter((item) => item.kind === contentFilter);
+  const edit = (S.contents || []).find((item) => item.id === contentEdit);
   const form = staff && ready ? `<form class="card form" data-form="content" novalidate>
-      <div><span class="eyebrow">Station staff</span><h3>Add content</h3></div>
+      <div><span class="eyebrow">Station staff</span><h3>${edit ? "Edit content" : "Add content"}</h3></div>
       <div class="field-row">
-        <div class="field"><label for="cnt">Title</label><input type="text" id="cnt" name="title" maxlength="100" required placeholder="e.g. Kalye Stories — Episode 1"></div>
-        <div class="field"><label for="cnk">Type</label><select id="cnk" name="kind">${CONTENT_KINDS.map(([value, label]) => `<option value="${value}">${label}</option>`).join("")}</select></div>
+        <div class="field"><label for="cnt">Title</label><input type="text" id="cnt" name="title" value="${esc(edit?.title || "")}" maxlength="100" required placeholder="e.g. Kalye Stories — Episode 1"></div>
+        <div class="field"><label for="cnk">Type</label><select id="cnk" name="kind">${CONTENT_KINDS.map(([value, label]) => `<option value="${value}" ${edit?.kind === value ? "selected" : ""}>${label}</option>`).join("")}</select></div>
       </div>
       <div class="field-row">
-        <div class="field"><label for="cnu">Watch / listen link (optional)</label><input type="url" id="cnu" name="url" maxlength="300" placeholder="https://youtube.com/watch?v=..."></div>
-        <div class="field"><label for="cni">Cover image link (optional)</label><input type="url" id="cni" name="thumb" maxlength="300" placeholder="https://... (YouTube links get one automatically)"></div>
+        <div class="field"><label for="cnu">Watch / listen link (optional)</label><input type="url" id="cnu" name="url" value="${esc(edit?.url || "")}" maxlength="300" placeholder="https://youtube.com/watch?v=..."></div>
+        <div class="field"><label for="cni">Cover image link (optional)</label><input type="url" id="cni" name="thumb" value="${esc(edit?.thumb || "")}" maxlength="300" placeholder="https://... (YouTube links get one automatically)"></div>
       </div>
-      <div class="field"><label for="cna">Short description (optional)</label><textarea id="cna" name="about" maxlength="280" rows="3"></textarea></div>
-      ${isAdmin(me) ? '<label class="check"><input type="checkbox" name="featured" value="1"> Feature this on top</label>' : ""}
+      <div class="field"><label for="cna">Short description (optional)</label><textarea id="cna" name="about" maxlength="280" rows="3">${esc(edit?.about || "")}</textarea></div>
+      ${isAdmin(me) ? '<label class="check"><input type="checkbox" name="featured" value="1" ${edit?.featured ? "checked" : ""}> Feature this on top</label>' : ""}
       <div class="err" id="cterr" role="alert"></div>
-      <div class="row"><button class="btn primary" type="submit">Publish</button></div>
+      <div class="row"><button class="btn primary" type="submit">${edit ? "Save changes" : "Publish"}</button>${edit ? '<button class="btn" type="button" data-act="cedit" data-v="">Cancel</button>' : ""}</div>
     </form>` : "";
   const empty = !ready
     ? `<div class="empty"><h3>Contents are not set up yet</h3><p>${isAdmin(me) ? "Run the updated schema.sql once in the Supabase SQL Editor, then reload." : "Check back soon."}</p></div>`
@@ -1606,7 +1520,7 @@ function vContents() {
 }
 
 function vPartners() {
-  const partners = allPartners();
+  const partners = (S.partners || []);
   const manage = me && isAdmin(me);
   const featuredCount = partners.filter((partner) => partner.featured).length;
   const list = partners.length
@@ -1653,6 +1567,8 @@ function vPartners() {
   </main>`;
 }
 
+const ABOUT_DEFAULT = "Nagsimula kami sa pag-oorganisa ng mga music gig at community events. Sa paglipas ng panahon, pinalawak namin ang aming mga proyekto tungo sa paggawa ng short films at iba pang creative productions.\n\nBagama't nagsisimula pa lamang kami sa larangan ng film production, patuloy kaming natututo, lumilikha at naghahanap ng mga oportunidad upang maipakita ang talento ng mga independent artists at creatives.\n\nAng radyo at ang community page ay bahagi ng parehong hangarin: bigyan ng espasyo ang mga eksenang madalas hindi naririnig.";
+
 function vAbout() {
   return `<main>
     <header class="page-head">
@@ -1670,9 +1586,7 @@ function vAbout() {
     <section class="sec cols">
       <div class="stack">
         <div><span class="eyebrow">The story</span><h2>Mula sa isang gig</h2></div>
-        <p class="lead">Nagsimula kami sa pag-oorganisa ng mga music gig at community events. Sa paglipas ng panahon, pinalawak namin ang aming mga proyekto tungo sa paggawa ng short films at iba pang creative productions.</p>
-        <p class="lead">Bagama't nagsisimula pa lamang kami sa larangan ng film production, patuloy kaming natututo, lumilikha at naghahanap ng mga oportunidad upang maipakita ang talento ng mga independent artists at creatives.</p>
-        <p class="lead">Ang radyo at ang community page ay bahagi ng parehong hangarin: bigyan ng espasyo ang mga eksenang madalas hindi naririnig.</p>
+        ${siteText("about", ABOUT_DEFAULT).split(/\n\s*\n/).map((text) => `<p class="lead">${esc(text)}</p>`).join("")}
       </div>
       <aside class="stack">
         <div class="card">
@@ -1704,6 +1618,20 @@ function vAbout() {
       <div class="row wrap2">${me ? `<a class="btn primary" href="community.html">Open community ${ICONS.arrow}</a>` : `<button class="btn primary" type="button" data-act="signup">Create account ${ICONS.arrow}</button>`}<button class="btn" type="button" data-act="play-big"><span data-play-icon>${playing ? ICONS.pause : ICONS.play}</span><span data-play-label>${playing ? "Pause stream" : "Listen live"}</span></button></div>
     </section>
   </main>`;
+}
+
+function goLiveForm() {
+  const voice = `<div class="row wrap2">
+    ${voiceMic
+      ? `<button class="btn" type="button" data-act="vmute">${voiceMic.getAudioTracks()[0].enabled ? "Mute mic" : "Unmute mic"}</button><span class="pill accent">Mic is live · <span id="v-count">${voicePeers.size}</span> listening</span>`
+      : `<button class="btn primary" type="button" data-act="vstart">Go live with voice</button>`}
+  </div>
+  <p class="hint">Voice only, straight from your mic. Stay on this page while talking; open other pages in a new tab. Up to ${VOICE_MAX} listeners.</p>`;
+  return `${voice}<form class="form" data-form="golive" novalidate>
+    <div class="field"><label for="gl">YouTube live link (optional)</label><input type="url" id="gl" name="url" value="${esc(voiceLive() ? "" : S.station.liveUrl)}" placeholder="https://youtube.com/live/..."></div>
+    <div class="err" id="glerr" role="alert"></div>
+    <div class="row"><button class="btn primary" type="submit">${S.station.live ? "Update link" : "Go live"}</button></div>
+  </form>`;
 }
 
 function vProfile(user) {
@@ -1774,9 +1702,10 @@ function vProfile(user) {
     </form>` : ""}
     ${own && me && (me.role === "dj" || isAdmin(me)) ? `<div class="card dj-card">
       <div class="row wrap2">
-        <div class="grow"><span class="eyebrow" style="color:var(--sun)">DJ booth</span><h3>Take over the stream</h3><p class="muted" style="margin-top:4px">When your show starts, go live. End the broadcast to return to AutoDJ.</p></div>
-        <button class="btn ${liveMine ? "on" : "primary"}" type="button" data-act="golive">${liveMine ? "End broadcast" : "Go live"}</button>
+        <div class="grow"><span class="eyebrow" style="color:var(--sun)">DJ booth</span><h3>Go live</h3><p class="muted" style="margin-top:4px">Talk live with your mic, or paste a YouTube live link.</p></div>
+        ${liveMine ? `<button class="btn on" type="button" data-act="golive">End broadcast</button>` : ""}
       </div>
+      ${goLiveForm()}
     </div>` : ""}
     <div class="cols">
       <div class="stack">
@@ -1846,6 +1775,7 @@ function vAdmin() {
   const tabs = [
     ["analytics", "Analytics"],
     ["stream", "Radio stream"],
+    ["site", "Site content"],
     ["mod", `Moderation${queue.length ? ` (${queue.length})` : ""}`],
     ["partners", `Partners${partnerTotal ? ` (${partnerTotal})` : ""}`],
     ["users", "Users"],
@@ -1859,18 +1789,14 @@ function vAdmin() {
   }
   if (adminTab === "stream") {
     body = `<div class="card stack">
-      <div class="row wrap2"><div class="grow"><span class="eyebrow">Broadcast</span><h3>Stream status</h3></div><span class="pill ${station.live ? "accent" : "good"}">${station.live ? `Live: ${esc(station.liveBy)}` : "AutoDJ running"}</span></div>
-      <div class="switch"><div><b>AutoDJ when no host is live</b><div class="muted">Plays the station playlist 24/7.</div></div><button class="tg" type="button" role="switch" data-act="tg" data-v="autodj" aria-checked="${station.autodj}" aria-label="AutoDJ"></button></div>
+      <div class="row wrap2"><div class="grow"><span class="eyebrow">Broadcast</span><h3>Stream status</h3></div><span class="pill ${station.live ? "accent" : "good"}">${station.live ? `Live: ${esc(station.liveBy)}` : "Off air"}</span></div>
+      ${goLiveForm()}
+      ${station.live ? `<div class="row"><button class="btn on" type="button" data-act="golive">End live broadcast</button></div>` : ""}
       <form class="form" data-form="station">
-        <div class="field"><label for="sm">Stream URL (mount point)</label><input type="text" id="sm" name="mount" value="${esc(station.mount)}" placeholder="https://stream.example.com/live.mp3"></div>
-        <div class="field"><label for="sb">Bitrate</label><select id="sb" name="bitrate">${["64", "128", "192", "320"].map((bitrate) => `<option ${station.bitrate === bitrate ? "selected" : ""}>${bitrate}</option>`).join("")}</select></div>
-        <div class="row wrap2"><button class="btn primary" type="submit">Save stream settings</button><button class="btn ${station.live ? "on" : ""}" type="button" data-act="golive">${station.live ? "End live broadcast" : "Go live as admin"}</button></div>
+        <div class="field"><label for="sm">24/7 stream URL (optional: Zeno.FM, Icecast, AzuraCast)</label><input type="text" id="sm" name="mount" value="${esc(station.mount)}" placeholder="https://..."></div>
+        <div class="row"><button class="btn primary" type="submit">Save stream URL</button></div>
       </form>
-      <p class="hint">The player simulates the stream until you add a real Icecast or AzuraCast mount. The Now Playing text is a rotation demo.</p>
-    </div>
-    <div class="card stack">
-      <div class="row"><h3 class="grow">Playlist rotation</h3><span class="pill">${TRACKS.length} tracks</span></div>
-      ${TRACKS.map((item, index) => `<div class="row"><span class="mono muted">${String(index + 1).padStart(2, "0")}</span><span class="grow"><b>${esc(item.t)}</b> <span class="muted">${esc(item.a)}</span></span><span class="mono muted">${fmt(item.d)}</span></div>`).join("")}
+      <p class="hint">When you are live with a YouTube link, listeners get the YouTube player. Otherwise they get the stream URL, if set.</p>
     </div>`;
   }
   if (adminTab === "mod") {
@@ -1922,6 +1848,23 @@ function vAdmin() {
       <p class="hint">Rate limit: more than 3 posts in one minute is rejected for every member. The spam rules are enforced in the database, not just the browser.</p>
     </div>`;
   }
+  if (adminTab === "site") {
+    const site = station.site || {};
+    const area = (name, label, value, hint) => `<div class="field"><label for="st-${name}">${label}</label><textarea id="st-${name}" name="${name}" rows="5" placeholder="${esc(hint)}">${esc(value || "")}</textarea></div>`;
+    const sched = site.schedule || {};
+    const example = "18-21 | Show title | Host | Short description";
+    body = `<form class="card form" data-form="site">
+      <div><span class="eyebrow">Website text</span><h3>Site content</h3><p class="muted small">Leave a text field blank to use the original wording.</p></div>
+      <div class="field"><label for="st-head">Home headline</label><input type="text" id="st-head" name="headline" maxlength="120" value="${esc(site.headline || "")}"></div>
+      ${area("lead", "Home intro", site.lead, "")}
+      ${area("about", "About story (blank line between paragraphs)", siteText("about", ABOUT_DEFAULT), "")}
+      <p class="hint">Schedule: one show per line as start-end | title | host | description, in 24-hour time.</p>
+      ${area("wk", "Monday to Friday", sched.wk, example)}
+      ${area("sat", "Saturday", sched.sat, example)}
+      ${area("sun", "Sunday", sched.sun, example)}
+      <div class="row"><button class="btn primary" type="submit">Save content</button></div>
+    </form>`;
+  }
   if (adminTab === "partners") {
     body = adminPartners();
   }
@@ -1937,7 +1880,7 @@ function vAdmin() {
       <div class="tile"><span class="label">Members</span><b>${S.users.length}</b></div>
       <div class="tile sun"><span class="label">Posts</span><b>${S.posts.length}</b></div>
       <div class="tile ${queue.length ? "good" : ""}"><span class="label">Open reports</span><b style="color:${queue.length ? "var(--bad)" : "inherit"}">${queue.length}</b></div>
-      <div class="tile"><span class="label">Listeners</span><b>${listeners()}</b></div>
+      <div class="tile"><span class="label">Events</span><b>${S.events.length}</b></div>
     </div>
     ${systemPanel()}
     <div class="days admin-tabs" role="tablist" aria-label="Control room sections">${tabs.map(([key, label]) => `<button class="btn sm ${adminTab === key ? "on" : ""}" type="button" role="tab" aria-selected="${adminTab === key}" data-act="atab" data-v="${key}">${label}</button>`).join("")}</div>
@@ -2043,7 +1986,7 @@ function userActions(user) {
     else if (user.status === "active") buttons.push(`<button class="btn sm danger" type="button" data-act="kick" data-v="${user.id}">Kick</button>`);
     buttons.push(`<button class="btn sm danger" type="button" data-act="banuser" data-v="${user.id}">Ban</button>`);
   }
-  buttons.push(`<button class="btn sm ${user.status === "active" ? "danger" : ""}" type="button" data-act="ban" data-v="${user.id}">${user.status === "active" ? "Suspend" : "Restore"}</button>`);
+  if (allowed) buttons.push(`<button class="btn sm ${user.status === "active" ? "danger" : ""}" type="button" data-act="ban" data-v="${user.id}">${user.status === "active" ? "Suspend" : "Restore"}</button>`);
   return buttons.join("");
 }
 
@@ -2526,8 +2469,42 @@ function realStream() {
   return mount && !/example\./i.test(mount) ? mount : "";
 }
 
+function liveVideoId() {
+  return S?.station?.live ? youtubeId(S.station.liveUrl) : "";
+}
+
+/* Lives outside #view so re-rendering never restarts the video. */
+function videoSync() {
+  const id = playing && !systemLocked() ? liveVideoId() : "";
+  let dock = document.getElementById("kk-yt");
+  if (!id) return void dock?.remove();
+  if (dock?.dataset.id === id) return;
+  dock?.remove();
+  dock = document.createElement("div");
+  dock.id = "kk-yt";
+  dock.dataset.id = id;
+  dock.style.cssText = "position:fixed;right:12px;bottom:calc(96px + env(safe-area-inset-bottom,0px));width:min(360px,calc(100vw - 24px));aspect-ratio:16/9;z-index:60;background:#000;box-shadow:0 8px 30px #0006";
+  dock.innerHTML = `<iframe src="https://www.youtube.com/embed/${id}?autoplay=1&playsinline=1" title="Live broadcast" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen style="width:100%;height:100%;border:0"></iframe>`;
+  document.body.appendChild(dock);
+}
+
+/* Picks up a DJ going live or off air without a page reload. */
+async function pollLive() {
+  if (!SB || !S) return;
+  const { data } = await SB.from("station").select("*").eq("id", 1).maybeSingle();
+  if (!data) return;
+  const next = { live: !!data.live, liveBy: data.live_by || "", liveUrl: data.live_url || "", mount: data.mount || "" };
+  if (Object.keys(next).every((key) => S.station[key] === next[key])) return;
+  Object.assign(S.station, next);
+  if (voiceMic && !voiceLive()) voiceStop();
+  streamSync();
+  if (!document.activeElement?.closest("form")) render();
+}
+
 function streamSync() {
-  const url = realStream();
+  videoSync();
+  voiceSync();
+  const url = liveVideoId() || voiceLive() ? "" : realStream();
   if (playing && url) {
     if (!audio) {
       audio = new Audio();
@@ -2576,6 +2553,10 @@ function playToggle() {
     setPlayBtn();
     return;
   }
+  if (!playing && !liveVideoId() && !voiceLive() && !realStream()) {
+    toast("Walang live broadcast ngayon.");
+    return;
+  }
   playing = !playing;
   setPlayBtn();
   tick();
@@ -2583,7 +2564,7 @@ function playToggle() {
     sessionStorage.setItem("kk-play", playing ? "1" : "0");
   } catch (e) {}
   streamSync();
-  if (playing) toast(realStream() ? "Connecting to the live stream…" : "Tuned in · AutoDJ stream");
+  if (playing) toast("Connecting to the broadcast…");
 }
 
 function setText(id, value) {
@@ -2600,25 +2581,12 @@ function setText(id, value) {
 
 function tick() {
   if (!S) return;
-  const current = track();
-  const live = !!S.station?.live;
-  const show = program();
-  const liveName = S.station?.liveBy || show[3];
-  setText("pb-title", live ? `Live: ${show[2]}` : current.track.t);
-  setText("pb-sub", `${live ? `${liveName} · on air` : `${current.track.a} · ${show[2]}`}${playing ? "" : " · tap play"}`);
-  setText("pb-state", live ? "LIVE" : "AUTODJ");
-  setText("np-show", show[2]);
-  setText("np-host", live ? `${liveName} · on air` : `${show[3]} · AutoDJ`);
-  setText("np-title", current.track.t);
-  setText("np-art", current.track.a);
-  setText("np-time", live ? "LIVE" : `${fmt(current.elapsed)} / ${fmt(current.track.d)}`);
-  setText("np-next", live ? show[4] : `Next: ${current.next.t} — ${current.next.a}`);
-  setText("np-count", `${listeners()} listening`);
-  const width = live ? "100%" : `${((current.elapsed / current.track.d) * 100).toFixed(1)}%`;
-  ["np-fill", "pb-fill"].forEach((id) => {
-    const element = document.getElementById(id);
-    if (element) element.style.width = width;
-  });
+  const air = onAir();
+  setText("pb-title", air.title);
+  setText("pb-sub", air.sub);
+  setText("pb-state", air.state);
+  setText("np-show", air.title);
+  setText("np-host", air.sub);
   const pill = document.getElementById("sys-pill");
   if (pill) {
     const days = systemDaysLeft();
@@ -2639,6 +2607,132 @@ function tick() {
   }
   tick.locked = locked;
 }
+
+/* ---------- voice live (WebRTC; Supabase Realtime only introduces the two sides) ---------- */
+const VOICE_MAX = 25;
+const VOICE_ICE = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+let voiceMic = null, voiceDj = null, voiceRoom = null, voiceAudio = null, voicePc = null, voiceTimer = null;
+const voicePeers = new Map();
+
+function voiceLive() {
+  return !!S?.station?.live && S.station.liveUrl === "voice";
+}
+
+function voiceChannel(onMessage, onReady) {
+  const channel = SB.channel("kk-voice");
+  const send = (message) => channel.send({ type: "broadcast", event: "rtc", payload: message });
+  channel.on("broadcast", { event: "rtc" }, ({ payload }) => onMessage(payload, send));
+  channel.subscribe((status) => { if (status === "SUBSCRIBED") onReady(send); });
+  return channel;
+}
+
+function voiceCount() {
+  setText("v-count", String(voicePeers.size));
+}
+
+function dropPeer(id) {
+  voicePeers.get(id)?.close();
+  voicePeers.delete(id);
+  voiceCount();
+}
+
+async function voiceStart() {
+  if (!navigator.mediaDevices || !window.RTCPeerConnection) return toast("This browser cannot broadcast. Use Chrome or Safari over https.");
+  let mic;
+  try {
+    mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  } catch (e) {
+    return toast("Allow microphone access to go live.");
+  }
+  playing = false;
+  setPlayBtn();
+  streamSync();
+  const result = await SB.rpc("go_live", { p_url: "voice" });
+  if (result.error) {
+    mic.getTracks().forEach((track) => track.stop());
+    return toast("Could not go live. Run the updated schema.sql, then try again.");
+  }
+  voiceStop();
+  voiceMic = mic;
+  voiceDj = voiceChannel(async (message, send) => {
+    if (message.to !== "dj") return;
+    const id = message.from;
+    if (message.join) {
+      dropPeer(id);
+      if (voicePeers.size >= VOICE_MAX) return;
+      const pc = new RTCPeerConnection(VOICE_ICE);
+      voicePeers.set(id, pc);
+      voiceCount();
+      voiceMic.getTracks().forEach((track) => pc.addTrack(track, voiceMic));
+      pc.onicecandidate = (e) => e.candidate && send({ to: id, ice: e.candidate });
+      pc.onconnectionstatechange = () => {
+        if (["failed", "closed"].includes(pc.connectionState) && voicePeers.get(id) === pc) dropPeer(id);
+      };
+      await pc.setLocalDescription(await pc.createOffer());
+      send({ to: id, sdp: pc.localDescription });
+    } else if (message.bye) dropPeer(id);
+    else if (message.sdp) await voicePeers.get(id)?.setRemoteDescription(message.sdp);
+    else if (message.ice) await voicePeers.get(id)?.addIceCandidate(message.ice).catch(() => {});
+  }, () => {});
+  await sbDone();
+  toast("Your mic is live");
+}
+
+function voiceStop() {
+  if (!voiceMic) return;
+  voiceMic.getTracks().forEach((track) => track.stop());
+  voiceMic = null;
+  Array.from(voicePeers.keys()).forEach(dropPeer);
+  SB.removeChannel(voiceDj);
+  voiceDj = null;
+}
+
+/* Listener side: connects while playing a voice broadcast, disconnects otherwise. */
+function voiceSync() {
+  const wanted = playing && voiceLive() && !voiceMic && !systemLocked() && !!window.RTCPeerConnection;
+  if (!wanted) {
+    if (!voiceRoom) return;
+    clearInterval(voiceTimer);
+    voicePc?.close();
+    voiceAudio.srcObject = null;
+    SB.removeChannel(voiceRoom);
+    voiceRoom = voicePc = null;
+    return;
+  }
+  if (voiceRoom) return;
+  const me_ = Math.random().toString(36).slice(2);
+  voiceAudio = voiceAudio || new Audio();
+  voiceAudio.volume = (Number($("#vol")?.value) || 70) / 100;
+  voiceRoom = voiceChannel(async (message, send) => {
+    if (message.to !== me_) return;
+    if (message.sdp) {
+      voicePc?.close();
+      const pc = (voicePc = new RTCPeerConnection(VOICE_ICE));
+      pc.onicecandidate = (e) => e.candidate && send({ to: "dj", from: me_, ice: e.candidate });
+      pc.ontrack = (e) => {
+        voiceAudio.srcObject = e.streams[0];
+        voiceAudio.play().catch(() => toast("Tap pause, then play, to hear the DJ."));
+      };
+      await pc.setRemoteDescription(message.sdp);
+      await pc.setLocalDescription(await pc.createAnswer());
+      send({ to: "dj", from: me_, sdp: pc.localDescription });
+    } else if (message.ice) await voicePc?.addIceCandidate(message.ice).catch(() => {});
+  }, (send) => {
+    const join = () => {
+      if (!voicePc || ["failed", "disconnected", "closed"].includes(voicePc.connectionState)) send({ to: "dj", from: me_, join: true });
+    };
+    join();
+    clearInterval(voiceTimer);
+    voiceTimer = setInterval(join, 6000);
+  });
+}
+
+document.addEventListener("input", (event) => {
+  if (event.target.id === "vol" && voiceAudio) voiceAudio.volume = Number(event.target.value) / 100;
+});
+window.addEventListener?.("beforeunload", (event) => {
+  if (voiceMic) event.preventDefault();
+});
 
 /* ---------- event wiring ---------- */
 const SB_ACTS = new Set(["like", "report", "delpost", "gdel", "join", "rsvp", "delevent", "golive", "tg", "modremove", "modclear", "ban", "pdel", "unban", "unkick", "cdel"]);
@@ -2763,6 +2857,22 @@ function bindGlobalEvents() {
         return;
       }
       modal("moderate", { id: value, mode: action === "kick" ? "kick" : "ban" });
+      return;
+    }
+    if (action === "vstart") {
+      await voiceStart();
+      return;
+    }
+    if (action === "vmute" && voiceMic) {
+      const mic = voiceMic.getAudioTracks()[0];
+      mic.enabled = !mic.enabled;
+      render();
+      return;
+    }
+    if (action === "cedit") {
+      contentEdit = value || null;
+      render();
+      $('#view form[data-form="content"]')?.scrollIntoView({ behavior: "smooth" });
       return;
     }
     if (action === "cfilter") {
@@ -2926,8 +3036,10 @@ async function sbAct(action, value, extra) {
       const end = S.station.live && (S.station.liveBy === me.name || isAdmin(me));
       result = await SB.rpc("set_live", { p_live: !end });
       if (result.error) throw result.error;
+      if (end) voiceStop();
       await sbDone();
-      toast(end ? "Back to AutoDJ" : "You are live on air");
+      streamSync();
+      toast(end ? "Broadcast ended" : "You are live on air");
       return;
     }
     if (action === "tg") {
@@ -2959,8 +3071,8 @@ async function sbAct(action, value, extra) {
     if (action === "ban") {
       const target = U(value);
       if (!target || target.id === me.id) return;
-      if (target.role === "developer" && !isDev(me)) {
-        toast("Only a developer can manage a developer account.");
+      if (!canModerateUser(target)) {
+        toast("Only a developer can suspend an admin or developer.");
         return;
       }
       const nextStatus = target.status === "active" ? "suspended" : "active";
@@ -3181,11 +3293,33 @@ async function sbSubmit(kind, data, form, err) {
       toast("Profile saved");
       return;
     }
+    if (kind === "golive") {
+      const url = String(data.url || "").trim();
+      if (url ? !youtubeId(url) || !safeHttpUrl(url) : !S.station.mount) return err("glerr", "Paste a YouTube video or live link.");
+      const result = await SB.rpc("go_live", { p_url: url });
+      if (result.error) throw result.error;
+      voiceStop();
+      await sbDone();
+      streamSync();
+      toast("You are live on air");
+      return;
+    }
+    if (kind === "site") {
+      if (!isAdmin(me)) return;
+      const text = (key) => String(data[key] || "").trim();
+      const bad = ["wk", "sat", "sun"].some((key) => text(key).split("\n").filter((line) => line.trim()).length !== parseSlots(text(key)).length);
+      if (bad) return toast("Check the schedule lines: 18-21 | Title | Host | Description");
+      const site = { headline: text("headline"), lead: text("lead"), about: text("about"), schedule: { wk: text("wk"), sat: text("sat"), sun: text("sun") } };
+      const result = await SB.from("station").update({ site }).eq("id", 1);
+      if (result.error) throw result.error;
+      await sbDone();
+      toast("Site content saved");
+      return;
+    }
     if (kind === "station") {
       if (!isAdmin(me)) return;
       const result = await SB.from("station").update({
-        mount: String(data.mount || "").trim(),
-        bitrate: data.bitrate || "192"
+        mount: String(data.mount || "").trim()
       }).eq("id", 1);
       if (result.error) throw result.error;
       await sbDone();
@@ -3238,12 +3372,18 @@ async function sbSubmit(kind, data, form, err) {
         thumb = safeImageUrl(data.thumb, false);
         if (!thumb || thumb.length > 300) return err("cterr", "The cover image must be a full http(s) link (300 characters max).");
       }
-      const insert = await SB.from("contents").insert({ title, kind: contentKind, about, url, thumb_url: thumb, featured: data.featured === "1" && isAdmin(me), created_by: me.id });
+      const row = { title, kind: contentKind, about, url, thumb_url: thumb };
+      if (isAdmin(me)) row.featured = data.featured === "1";
+      const insert = contentEdit
+        ? await SB.from("contents").update(row).eq("id", contentEdit)
+        : await SB.from("contents").insert({ ...row, created_by: me.id });
       if (insert.error) throw insert.error;
       form.reset();
       contentFilter = "all";
       await sbDone();
-      toast("Content published");
+      toast(contentEdit ? "Content updated" : "Content published");
+      contentEdit = null;
+      render();
       return;
     }
     if (kind === "partner") {
@@ -3404,6 +3544,7 @@ async function init() {
     } catch (e) {}
   }
   setInterval(tick, 1000);
+  setInterval(pollLive, 30000);
   if (playing) streamSync();
   const year = $("#year");
   if (year) year.textContent = new Date().getFullYear();
