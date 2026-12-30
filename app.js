@@ -1544,6 +1544,7 @@ function vBands() {
     <section class="sec">
       ${bandChart()}
       <div class="contents-grid">${bands.length ? bands.map((band) => `<article class="card">
+        ${safeImageUrl(band.image, false) ? `<img src="${esc(safeImageUrl(band.image, false))}" alt="${esc(band.name)}" loading="lazy" style="width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:10px;margin-bottom:10px">` : ""}
         ${band.genre ? `<span class="pill">${esc(band.genre)}</span>` : ""}
         <h3 style="margin:8px 0 4px">${esc(band.name)}</h3>
         ${band.about ? `<p class="muted small">${esc(band.about)}</p>` : ""}
@@ -1558,9 +1559,50 @@ function vBands() {
       <div class="field-row">${field("bn", "name", "Band name", edit?.name, 'maxlength="80"')}${field("bg", "genre", "Genre", edit?.genre, 'maxlength="40"')}</div>
       ${field("ba", "about", "Short description", edit?.about, 'maxlength="280"')}
       ${field("bu", "url", "Link (Facebook, Spotify, YouTube)", edit?.url, 'type="url" maxlength="300"')}
+      <div class="field"><label for="bp">Band photo (optional)</label><input type="file" id="bp" name="photo" accept="image/png,image/jpeg,image/webp"></div>
+      ${edit?.image ? '<label class="small"><input type="checkbox" name="removephoto" value="1"> Remove the current photo</label>' : ""}
       ${formEnd(edit, "bedit", "Add band")}
     </form></section>` : ""}
   </main>`;
+}
+
+/* ---------- song requests ---------- */
+let requests = [];
+const isStaff = () => !!me && !accountBlocked(me) && ["dj", "admin", "developer"].includes(me.role);
+
+function requestList() {
+  if (!requests.length) return '<p class="muted small">No requests yet.</p>';
+  const staff = isStaff();
+  return requests.map((row) => `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 0;border-top:1px solid #8884">
+    <span style="flex:1;min-width:180px;overflow-wrap:anywhere"><b>${esc(row.song)}</b><br><span class="muted small">from ${esc(row.name)}${row.note ? ` · ${esc(row.note)}` : ""}</span></span>
+    ${row.played ? '<span class="pill sun">Played</span>' : staff ? `<button class="btn sm" type="button" data-act="rplayed" data-v="${Number(row.id)}">Mark played</button>` : ""}
+    ${staff || row.user_id === me?.id ? `<button class="btn sm danger" type="button" data-act="rdel" data-v="${Number(row.id)}">Remove</button>` : ""}
+  </div>`).join("");
+}
+
+async function requestSync() {
+  const box = document.getElementById("req-list");
+  if (!box || !SB || document.hidden) return;
+  const since = new Date(Date.now() - 12 * 3600 * 1000).toISOString();
+  const { data, error } = await SB.from("song_requests").select("*").gte("created_at", since).order("played").order("id").limit(50);
+  if (error) return void (box.textContent = "Song requests are not available yet.");
+  requests = data;
+  const html = requestList();
+  if (box.innerHTML !== html) box.innerHTML = html;
+}
+
+function requestCard(live) {
+  const form = !live
+    ? '<p class="muted small">Requests open when a DJ is live.</p>'
+    : !me || accountBlocked(me)
+      ? '<p class="muted small">Log in to request a song.</p><div class="row"><button class="btn primary" type="button" data-act="login">Log in</button></div>'
+      : `<form class="form" data-form="request" novalidate>
+          <div class="field"><label for="rq-s">Song and artist</label><input id="rq-s" name="song" maxlength="100"></div>
+          <div class="field"><label for="rq-n">Message (optional)</label><input id="rq-n" name="note" maxlength="120"></div>
+          <div class="err" id="rqerr" role="alert"></div>
+          <div class="row"><button class="btn primary" type="submit">Send request</button></div>
+        </form>`;
+  return `<div class="card"><span class="eyebrow">Song requests</span><h3 style="margin:8px 0">Request a song</h3>${form}<div id="req-list" style="margin-top:14px">${requestList()}</div></div>`;
 }
 
 function vLive() {
@@ -1578,6 +1620,7 @@ function vLive() {
           <div><b data-play-state>${playing ? "You are tuned in" : "Press play to listen"}</b></div>
         </div>
       </div>
+      ${requestCard(live)}
       ${staff ? `<div class="card form">
         <div><span class="eyebrow">DJ booth</span><h3>${live ? "You can manage the broadcast here" : "Go live"}</h3></div>
         ${goLiveForm()}
@@ -1980,13 +2023,14 @@ function vAdmin() {
     const guide = [
       ["Home text, About and schedule", "Open Site content, type your changes, then press Save content. Schedule lines look like: 18-21 | Show title | Host | Description."],
       ["Schedule", "Open the Schedule page, pick a day, then add, edit or delete shows."],
-      ["Band list", "Open the Bands page to add, edit or delete bands."],
+      ["Band list", "Open the Bands page to add, edit or delete bands. To add a picture, press Edit, choose a file under Band photo, then Save changes."],
       ["Band chart", "Open Site content and type one band per line, best first: Band | Song | link. Saving a new order shows which bands moved up or down."],
       ["Partners and their links", "Open Partners. Press Edit on a partner to change the name, description, link or logo, or use the form to add one. Links start with https://."],
       ["Contents (mixes, videos, posts)", "Open the Contents page. Use Add content, or press Edit or Delete on an item."],
       ["Events", "Open the Events page to add or delete events. To change one, delete it and add it again."],
       ["Users", "Open Users. Kick removes someone for a set time. Suspend blocks the account until you press Restore. Ban is permanent until you press Unban."],
       ["Going live", "Open the Live page or Radio stream. Press Go live with voice, or paste a YouTube live link. Press End broadcast when done."],
+      ["Song requests", "Listeners send requests on the Live page. DJs and admins can mark them played or remove them."],
       ["Live chat", "The Live chat button appears while the station is live. Admins and DJs can delete any message with the × button."]
     ];
     body = `<div class="card"><span class="eyebrow">Guide</span><h3>How to edit the site</h3>${guide.map(([title, text]) => `<h4 style="margin:16px 0 4px">${title}</h4><p class="muted small">${text}</p>`).join("")}</div>`;
@@ -2619,7 +2663,8 @@ function liveVideoId() {
 
 /* Lives outside #view so re-rendering never restarts the video. */
 function videoSync() {
-  const id = playing && !systemLocked() ? liveVideoId() : "";
+  const onStage = window.KK_PAGE === "live";
+  const id = (onStage || playing) && !systemLocked() ? liveVideoId() : "";
   let dock = document.getElementById("kk-yt");
   if (!id) return void dock?.remove();
   if (dock?.dataset.id === id) return;
@@ -2627,9 +2672,14 @@ function videoSync() {
   dock = document.createElement("div");
   dock.id = "kk-yt";
   dock.dataset.id = id;
-  dock.style.cssText = "position:fixed;right:12px;bottom:calc(96px + env(safe-area-inset-bottom,0px));width:min(360px,calc(100vw - 24px));aspect-ratio:16/9;z-index:60;background:#000;box-shadow:0 8px 30px #0006";
-  dock.innerHTML = `<iframe src="https://www.youtube.com/embed/${id}?autoplay=1&playsinline=1" title="Live broadcast" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen style="width:100%;height:100%;border:0"></iframe>`;
-  document.body.appendChild(dock);
+  dock.className = onStage ? "stage" : "float";
+  dock.style.cssText = onStage
+    ? "width:min(900px,calc(100% - 24px));margin:16px auto 0;aspect-ratio:16/9;background:#000"
+    : "position:fixed;right:12px;bottom:calc(96px + env(safe-area-inset-bottom,0px));width:min(360px,calc(100vw - 24px));aspect-ratio:16/9;z-index:60;background:#000;box-shadow:0 8px 30px #0006";
+  dock.innerHTML = `<iframe src="https://www.youtube.com/embed/${id}?autoplay=${onStage && !playing ? 0 : 1}&playsinline=1" title="Live broadcast" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen style="width:100%;height:100%;border:0"></iframe>`;
+  const view = document.getElementById("view");
+  if (onStage && view) view.before(dock);
+  else document.body.appendChild(dock);
 }
 
 /* Picks up a DJ going live or off air without a page reload. */
@@ -2879,7 +2929,7 @@ window.addEventListener?.("beforeunload", (event) => {
 });
 
 /* ---------- live chat (shown only while the station is live) ---------- */
-let chatOpen = window.KK_PAGE === "live";
+let chatOpen = window.KK_PAGE === "live" && !!window.matchMedia?.("(min-width:761px)").matches;
 
 function chatBuild() {
   const dock = document.createElement("div");
@@ -2891,7 +2941,7 @@ function chatBuild() {
     #kk-chat form{display:flex;gap:6px;margin-top:8px}
     #kk-chat input{flex:1;min-width:0;font-size:16px;padding:6px 8px;color:#161616;background:#fff;border:1px solid #999;border-radius:8px}
     #kk-chat .del{border:0;background:none;color:#a00;cursor:pointer}
-    @media (max-width:760px){body:has(#kk-yt) #kk-chat{bottom:calc(104px + min(360px,100vw - 24px) * .5625)}body:has(#kk-yt) #kk-chat .log{height:20vh}}
+    @media (max-width:760px){body:has(#kk-yt.float) #kk-chat{bottom:calc(104px + min(360px,100vw - 24px) * .5625)}body:has(#kk-yt.float) #kk-chat .log{height:20vh}}
   </style>
   <div class="box" hidden><b>Live chat</b><div class="log" aria-live="polite"></div>
     <form><input maxlength="200" placeholder="Say something" aria-label="Chat message"><button class="btn sm primary">Send</button></form>
@@ -2941,6 +2991,12 @@ async function chatSync() {
   log.innerHTML = html;
   if (atEnd) log.scrollTop = log.scrollHeight;
 }
+
+document.addEventListener("click", (event) => {
+  const link = event.target.closest?.("a[href]");
+  if (window.KK_PAGE !== "live" || !S?.station?.live || !link) return;
+  if (/^[\w-]+\.html/.test(link.getAttribute("href"))) link.target = "_blank";
+}, true);
 
 /* ---------- event wiring ---------- */
 const SB_ACTS = new Set(["like", "report", "delpost", "gdel", "join", "rsvp", "delevent", "golive", "tg", "modremove", "modclear", "ban", "pdel", "unban", "unkick", "cdel"]);
@@ -3092,6 +3148,13 @@ function bindGlobalEvents() {
     if (action === "bdel" && isAdmin(me)) {
       bandEdit = null;
       await saveSite({ bands: bandList().filter((band) => band.id !== value) }, "Band removed");
+      return;
+    }
+    if (action === "rplayed" || action === "rdel") {
+      const table = SB.from("song_requests");
+      result = await (action === "rdel" ? table.delete() : table.update({ played: true })).eq("id", value);
+      if (result.error) throw result.error;
+      await requestSync();
       return;
     }
     if (action === "cedit") {
@@ -3529,6 +3592,16 @@ async function sbSubmit(kind, data, form, err) {
       toast("You are live on air");
       return;
     }
+    if (kind === "request") {
+      const song = String(data.song || "").trim();
+      if (!song) return err("rqerr", "Type the song you want.");
+      const result = await SB.from("song_requests").insert({ song, note: String(data.note || "").trim() });
+      if (result.error) return err("rqerr", /slow down/i.test(result.error.message) ? "Wait a minute before your next request." : "Request not sent.");
+      $("#view form[data-form=request]")?.reset();
+      await requestSync();
+      toast("Request sent to the DJ");
+      return;
+    }
     if (kind === "show") {
       if (!isAdmin(me)) return;
       const clean = (key) => String(data[key] || "").replace(/[|\r\n]/g, " ").trim();
@@ -3548,6 +3621,13 @@ async function sbSubmit(kind, data, form, err) {
       if (!clean("name")) return err("eerr", "Enter the band name.");
       if (clean("url") && !safeHttpUrl(clean("url"))) return err("eerr", "The link must start with https://");
       const band = { id: bandEdit || String(Date.now()), name: clean("name"), genre: clean("genre"), about: clean("about"), url: clean("url") };
+      band.image = data.removephoto === "1" ? "" : bandList().find((row) => row.id === bandEdit)?.image || "";
+      const photo = form.photo?.files?.[0];
+      if (photo?.size) {
+        const small = await fileData(photo, 900);
+        if (!small) return err("eerr", "That file is not a readable image. Use JPG or PNG.");
+        band.image = await upl("partners", small);
+      }
       const bands = bandEdit ? bandList().map((row) => (row.id === bandEdit ? band : row)) : [...bandList(), band];
       bandEdit = null;
       await saveSite({ bands }, "Band saved");
@@ -3798,6 +3878,9 @@ async function init() {
   setInterval(tick, 1000);
   setInterval(pollLive, 30000);
   setInterval(chatSync, 4000);
+  setInterval(requestSync, 5000);
+  videoSync();
+  requestSync();
   if (playing) streamSync();
   const year = $("#year");
   if (year) year.textContent = new Date().getFullYear();
