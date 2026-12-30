@@ -71,6 +71,7 @@ const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 const LOGO_MAX_BYTES = 1024 * 1024;
 const NAV = [
   ["home", "Home"],
+  ["live", "Live"],
   ["schedule", "Schedule"],
   ["community", "Community"],
   ["events", "Events"],
@@ -81,6 +82,7 @@ const NAV = [
 ];
 const PAGES = {
   home: "index.html",
+  live: "live.html",
   schedule: "schedule.html",
   community: "community.html",
   events: "events.html",
@@ -911,6 +913,7 @@ function render() {
   else if (name === "events") html = vEvents();
   else if (name === "contents") html = vContents();
   else if (name === "bands") html = vBands();
+  else if (name === "live") html = vLive();
   else if (name === "partners") html = vPartners();
   else if (name === "about") html = vAbout();
   else if (name === "profile") html = vProfile(profileUser);
@@ -1560,6 +1563,30 @@ function vBands() {
   </main>`;
 }
 
+function vLive() {
+  const live = !!S.station?.live;
+  const air = onAir();
+  const staff = !!me && !accountBlocked(me) && ["dj", "admin", "developer"].includes(me.role);
+  const canEnd = live && staff && (S.station.liveBy === me.name || isAdmin(me));
+  return `<main>
+    <header class="page-head"><div><span class="eyebrow">${air.state}</span><h1>${live ? "Live <em class=\"serif\" style=\"color:var(--accent)\">ngayon</em>." : "Walang live ngayon."}</h1><p class="lead">${esc(live ? `${air.title} · ${air.sub}` : "Balik ka mamaya, or check the schedule.")}</p></div></header>
+    <section class="sec stack">
+      <div class="card">
+        <span class="eyebrow">Listen</span>
+        <div class="onair-actions" style="margin-top:10px">
+          <button class="pbtn-lg" type="button" data-act="play-big" aria-label="${playing ? "Pause" : "Play"}"><span data-play-icon>${playing ? ICONS.pause : ICONS.play}</span></button>
+          <div><b data-play-state>${playing ? "You are tuned in" : "Press play to listen"}</b></div>
+        </div>
+      </div>
+      ${staff ? `<div class="card form">
+        <div><span class="eyebrow">DJ booth</span><h3>${live ? "You can manage the broadcast here" : "Go live"}</h3></div>
+        ${goLiveForm()}
+        ${canEnd ? `<div class="row"><button class="btn on" type="button" data-act="golive">End broadcast</button></div>` : ""}
+      </div>` : `<p class="muted small">Are you a DJ? Log in with your DJ account to go live.</p>`}
+    </section>
+  </main>`;
+}
+
 function vContents() {
   const staff = !!me && ["dj", "admin", "developer"].includes(me.role);
   const ready = S.contentsReady !== false;
@@ -1959,7 +1986,7 @@ function vAdmin() {
       ["Contents (mixes, videos, posts)", "Open the Contents page. Use Add content, or press Edit or Delete on an item."],
       ["Events", "Open the Events page to add or delete events. To change one, delete it and add it again."],
       ["Users", "Open Users. Kick removes someone for a set time. Suspend blocks the account until you press Restore. Ban is permanent until you press Unban."],
-      ["Going live", "Open Radio stream. Press Go live with voice, or paste a YouTube live link. Press End broadcast when done."],
+      ["Going live", "Open the Live page or Radio stream. Press Go live with voice, or paste a YouTube live link. Press End broadcast when done."],
       ["Live chat", "The Live chat button appears while the station is live. Admins and DJs can delete any message with the × button."]
     ];
     body = `<div class="card"><span class="eyebrow">Guide</span><h3>How to edit the site</h3>${guide.map(([title, text]) => `<h4 style="margin:16px 0 4px">${title}</h4><p class="muted small">${text}</p>`).join("")}</div>`;
@@ -2852,7 +2879,7 @@ window.addEventListener?.("beforeunload", (event) => {
 });
 
 /* ---------- live chat (shown only while the station is live) ---------- */
-let chatOpen = false;
+let chatOpen = window.KK_PAGE === "live";
 
 function chatBuild() {
   const dock = document.createElement("div");
