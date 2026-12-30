@@ -75,6 +75,7 @@ const NAV = [
   ["community", "Community"],
   ["events", "Events"],
   ["contents", "Contents"],
+  ["bands", "Bands"],
   ["partners", "Partners"],
   ["about", "About"]
 ];
@@ -84,6 +85,7 @@ const PAGES = {
   community: "community.html",
   events: "events.html",
   contents: "contents.html",
+  bands: "bands.html",
   partners: "partners.html",
   about: "about.html",
   profile: "profile.html",
@@ -908,6 +910,7 @@ function render() {
   else if (name === "community") html = vCommunity();
   else if (name === "events") html = vEvents();
   else if (name === "contents") html = vContents();
+  else if (name === "bands") html = vBands();
   else if (name === "partners") html = vPartners();
   else if (name === "about") html = vAbout();
   else if (name === "profile") html = vProfile(profileUser);
@@ -1026,6 +1029,7 @@ function vHome() {
           <p class="small" style="margin-top:8px">${esc(show[4])}</p>
           <a class="section-link" href="schedule.html" style="margin-top:14px">Full schedule ${ICONS.arrow}</a>
         </div>` : ""}
+        ${bandChart()}
         <div class="card dark">
           <span class="eyebrow" style="color:var(--sun)">Join the collective</span>
           <h3>May gig ka? May demo? May kuwento?</h3>
@@ -1076,10 +1080,12 @@ function vSchedule() {
               <div class="row wrap2"><b>${esc(slot[2])}</b>${isNow ? '<span class="pill accent">On air</span>' : ""}</div>
               <p>${esc(slot[4])}</p>
               <span class="slot-host">${esc(slot[3])}</span>
+              ${isAdmin(me) ? `<div class="row" style="margin-top:8px"><button class="btn sm" type="button" data-act="sedit" data-v="${slot[0]}">Edit</button><button class="btn sm danger" type="button" data-act="sdel" data-v="${slot[0]}">Delete</button></div>` : ""}
             </div>
             <span class="pill sun" ${slot[3] ? "" : "hidden"}>${esc(slot[3])}</span>
           </div>`;
         }).join("")}
+        ${isAdmin(me) ? scheduleForm() : ""}
       </div>
       <aside class="stack">
         ${show ? `<div class="card">
@@ -1461,6 +1467,99 @@ function contentCard(item) {
   </article>`;
 }
 
+/* One band per line, best first: Band | Song | link */
+function parseChart(text) {
+  return String(text || "").split("\n").map((line) => {
+    const [band, song, url] = line.split("|").map((part) => part.trim());
+    return band ? { band, song: song || "", url: safeHttpUrl(url || "") } : null;
+  }).filter(Boolean).slice(0, 10);
+}
+
+function bandChart() {
+  const site = S?.station?.site || {};
+  const rows = parseChart(site.chart);
+  if (!rows.length) return "";
+  const before = parseChart(site.chartPrev).map((row) => row.band.toLowerCase());
+  const move = (band, i) => {
+    if (!before.length) return "";
+    const was = before.indexOf(band.toLowerCase());
+    if (was < 0) return "NEW";
+    return was === i ? "=" : was > i ? `▲${was - i}` : `▼${i - was}`;
+  };
+  return `<div class="card" style="margin-bottom:16px"><span class="eyebrow">Band chart</span><h3 style="margin:8px 0">Top ${rows.length}</h3>
+    <ol style="list-style:none;margin:0;padding:0">${rows.map((row, i) => `<li style="display:flex;gap:12px;align-items:baseline;padding:8px 0;border-top:1px solid #8884">
+      <b style="min-width:2ch">${i + 1}</b>
+      <span style="flex:1;min-width:0;overflow-wrap:anywhere"><b>${esc(row.band)}</b>${row.song ? ` <span class="muted small">${esc(row.song)}</span>` : ""}</span>
+      <span class="muted small">${move(row.band, i)}</span>
+      ${row.url ? `<a class="small" href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">Listen</a>` : ""}
+    </li>`).join("")}</ol></div>`;
+}
+
+/* ---------- admin editing: schedule and band list ---------- */
+let showEdit = null;
+let bandEdit = null;
+const schedKey = () => (schedDay === 6 ? "sat" : schedDay === 0 ? "sun" : "wk");
+const field = (id, name, label, value, extra = "") => `<div class="field"><label for="${id}">${label}</label><input id="${id}" name="${name}" value="${esc(value ?? "")}" ${extra}></div>`;
+const formEnd = (editing, cancel, label) => `<div class="err" id="eerr" role="alert"></div><div class="row"><button class="btn primary" type="submit">${editing ? "Save changes" : label}</button>${editing ? `<button class="btn" type="button" data-act="${cancel}" data-v="">Cancel</button>` : ""}</div>`;
+
+function scheduleForm() {
+  const slot = daySlots(schedDay).find((row) => row[0] === showEdit);
+  const day = { wk: "Monday to Friday", sat: "Saturday", sun: "Sunday" }[schedKey()];
+  return `<form class="card form" data-form="show" novalidate>
+    <h3>${slot ? "Edit show" : "Add show"} · ${day}</h3>
+    <div class="field-row">${field("sh-s", "start", "Start hour (0-23)", slot?.[0], 'type="number" min="0" max="23"')}${field("sh-e", "end", "End hour (1-24)", slot?.[1], 'type="number" min="1" max="24"')}</div>
+    <div class="field-row">${field("sh-t", "title", "Show title", slot?.[2], 'maxlength="80"')}${field("sh-h", "host", "Host", slot?.[3], 'maxlength="60"')}</div>
+    ${field("sh-a", "about", "Description", slot?.[4], 'maxlength="200"')}
+    ${formEnd(slot, "sedit", "Add show")}
+  </form>`;
+}
+
+async function saveSite(changes, message) {
+  const site = { ...(S.station.site || {}), ...changes };
+  const result = await SB.from("station").update({ site }).eq("id", 1);
+  if (result.error) throw result.error;
+  await sbDone();
+  render();
+  toast(message);
+}
+
+function saveSlots(slots, message) {
+  const text = slots.sort((a, b) => a[0] - b[0]).map((r) => `${r[0]}-${r[1]} | ${r.slice(2).join(" | ")}`).join("\n");
+  return saveSite({ schedule: { ...(S.station.site?.schedule || {}), [schedKey()]: text } }, message);
+}
+
+function bandList() {
+  return Array.isArray(S?.station?.site?.bands) ? S.station.site.bands : [];
+}
+
+function vBands() {
+  const bands = bandList();
+  const admin = isAdmin(me);
+  const edit = bands.find((band) => band.id === bandEdit);
+  return `<main>
+    <header class="page-head"><div><span class="eyebrow">Bands</span><h1>Mga <em class="serif" style="color:var(--accent)">banda</em>.</h1><p class="lead">Local bands featured by the station.</p></div></header>
+    <section class="sec">
+      ${bandChart()}
+      <div class="contents-grid">${bands.length ? bands.map((band) => `<article class="card">
+        ${band.genre ? `<span class="pill">${esc(band.genre)}</span>` : ""}
+        <h3 style="margin:8px 0 4px">${esc(band.name)}</h3>
+        ${band.about ? `<p class="muted small">${esc(band.about)}</p>` : ""}
+        <div class="row wrap2" style="margin-top:10px">
+          ${safeHttpUrl(band.url) ? `<a class="btn sm primary" href="${esc(safeHttpUrl(band.url))}" target="_blank" rel="noopener noreferrer">Listen / follow</a>` : ""}
+          ${admin ? `<button class="btn sm" type="button" data-act="bedit" data-v="${esc(band.id)}">Edit</button><button class="btn sm danger" type="button" data-act="bdel" data-v="${esc(band.id)}">Delete</button>` : ""}
+        </div>
+      </article>`).join("") : `<div class="empty"><h3>Wala pang banda</h3><p>${admin ? "Add the first band with the form below." : "Bands will appear here once the station adds them."}</p></div>`}</div>
+    </section>
+    ${admin ? `<section class="sec"><form class="card form" data-form="band" novalidate>
+      <h3>${edit ? "Edit band" : "Add band"}</h3>
+      <div class="field-row">${field("bn", "name", "Band name", edit?.name, 'maxlength="80"')}${field("bg", "genre", "Genre", edit?.genre, 'maxlength="40"')}</div>
+      ${field("ba", "about", "Short description", edit?.about, 'maxlength="280"')}
+      ${field("bu", "url", "Link (Facebook, Spotify, YouTube)", edit?.url, 'type="url" maxlength="300"')}
+      ${formEnd(edit, "bedit", "Add band")}
+    </form></section>` : ""}
+  </main>`;
+}
+
 function vContents() {
   const staff = !!me && ["dj", "admin", "developer"].includes(me.role);
   const ready = S.contentsReady !== false;
@@ -1508,6 +1607,7 @@ function vContents() {
         <p class="lead">Ang mga gawa ng kalye at kultura: panoorin, pakinggan, at sumama.</p>
       </div>
     </header>
+    ${bandChart()}
     <section class="sec" aria-label="Contents">
       <div class="row wrap2 content-filters">
         ${filters.map(([key, label]) => `<button class="btn sm ${contentFilter === key ? "on" : ""}" type="button" data-act="cfilter" data-v="${key}">${label}</button>`).join("")}
@@ -1852,6 +1952,9 @@ function vAdmin() {
   if (adminTab === "help") {
     const guide = [
       ["Home text, About and schedule", "Open Site content, type your changes, then press Save content. Schedule lines look like: 18-21 | Show title | Host | Description."],
+      ["Schedule", "Open the Schedule page, pick a day, then add, edit or delete shows."],
+      ["Band list", "Open the Bands page to add, edit or delete bands."],
+      ["Band chart", "Open Site content and type one band per line, best first: Band | Song | link. Saving a new order shows which bands moved up or down."],
       ["Partners and their links", "Open Partners. Press Edit on a partner to change the name, description, link or logo, or use the form to add one. Links start with https://."],
       ["Contents (mixes, videos, posts)", "Open the Contents page. Use Add content, or press Edit or Delete on an item."],
       ["Events", "Open the Events page to add or delete events. To change one, delete it and add it again."],
@@ -1875,6 +1978,7 @@ function vAdmin() {
       ${area("wk", "Monday to Friday", sched.wk, example)}
       ${area("sat", "Saturday", sched.sat, example)}
       ${area("sun", "Sunday", sched.sun, example)}
+      ${area("chart", "Band chart (top 10, best first)", site.chart, "Band name | Song title | https://link")}
       <div class="row"><button class="btn primary" type="submit">Save content</button></div>
     </form>`;
   }
@@ -2946,6 +3050,23 @@ function bindGlobalEvents() {
       render();
       return;
     }
+    if (action === "sedit" || action === "bedit") {
+      if (action === "sedit") showEdit = value === "" ? null : Number(value);
+      else bandEdit = value || null;
+      render();
+      $(`#view form[data-form="${action === "sedit" ? "show" : "band"}"]`)?.scrollIntoView({ behavior: "smooth" });
+      return;
+    }
+    if (action === "sdel" && isAdmin(me)) {
+      showEdit = null;
+      await saveSlots(daySlots(schedDay).filter((row) => row[0] !== Number(value)), "Show removed");
+      return;
+    }
+    if (action === "bdel" && isAdmin(me)) {
+      bandEdit = null;
+      await saveSite({ bands: bandList().filter((band) => band.id !== value) }, "Band removed");
+      return;
+    }
     if (action === "cedit") {
       contentEdit = value || null;
       render();
@@ -3381,12 +3502,39 @@ async function sbSubmit(kind, data, form, err) {
       toast("You are live on air");
       return;
     }
+    if (kind === "show") {
+      if (!isAdmin(me)) return;
+      const clean = (key) => String(data[key] || "").replace(/[|\r\n]/g, " ").trim();
+      const start = Number(clean("start") || NaN), end = Number(clean("end") || NaN);
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start >= end || end > 24) return err("eerr", "Use whole hours. The end must be after the start.");
+      if (!clean("title")) return err("eerr", "Enter the show title.");
+      const others = daySlots(schedDay).filter((row) => row[0] !== showEdit);
+      if (others.some((row) => start < row[1] && end > row[0])) return err("eerr", "That time overlaps another show.");
+      const editing = showEdit !== null;
+      showEdit = null;
+      await saveSlots([...others, [start, end, clean("title"), clean("host"), clean("about")]], editing ? "Show updated" : "Show added");
+      return;
+    }
+    if (kind === "band") {
+      if (!isAdmin(me)) return;
+      const clean = (key) => String(data[key] || "").trim();
+      if (!clean("name")) return err("eerr", "Enter the band name.");
+      if (clean("url") && !safeHttpUrl(clean("url"))) return err("eerr", "The link must start with https://");
+      const band = { id: bandEdit || String(Date.now()), name: clean("name"), genre: clean("genre"), about: clean("about"), url: clean("url") };
+      const bands = bandEdit ? bandList().map((row) => (row.id === bandEdit ? band : row)) : [...bandList(), band];
+      bandEdit = null;
+      await saveSite({ bands }, "Band saved");
+      return;
+    }
     if (kind === "site") {
       if (!isAdmin(me)) return;
       const text = (key) => String(data[key] || "").trim();
       const bad = ["wk", "sat", "sun"].some((key) => text(key).split("\n").filter((line) => line.trim()).length !== parseSlots(text(key)).length);
       if (bad) return toast("Check the schedule lines: 18-21 | Title | Host | Description");
-      const site = { headline: text("headline"), lead: text("lead"), about: text("about"), schedule: { wk: text("wk"), sat: text("sat"), sun: text("sun") } };
+      const site = { ...(S.station.site || {}), headline: text("headline"), lead: text("lead"), about: text("about"), schedule: { wk: text("wk"), sat: text("sat"), sun: text("sun") } };
+      const old = S.station.site || {};
+      site.chart = text("chart");
+      site.chartPrev = site.chart === (old.chart || "") ? old.chartPrev || "" : old.chart || "";
       const result = await SB.from("station").update({ site }).eq("id", 1);
       if (result.error) throw result.error;
       await sbDone();
