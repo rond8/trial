@@ -913,7 +913,10 @@ function render() {
   else if (name === "events") html = vEvents();
   else if (name === "contents") html = vContents();
   else if (name === "bands") html = vBands();
-  else if (name === "live") html = vLive();
+  else if (name === "live") {
+    html = vLive();
+    setTimeout(chatSync, 0);
+  }
   else if (name === "partners") html = vPartners();
   else if (name === "about") html = vAbout();
   else if (name === "profile") html = vProfile(profileUser);
@@ -1620,6 +1623,7 @@ function vLive() {
           <div><b data-play-state>${playing ? "You are tuned in" : "Press play to listen"}</b></div>
         </div>
       </div>
+      <div id="chat-slot"></div>
       ${requestCard(live)}
       ${staff ? `<div class="card form">
         <div><span class="eyebrow">DJ booth</span><h3>${live ? "You can manage the broadcast here" : "Go live"}</h3></div>
@@ -2031,7 +2035,7 @@ function vAdmin() {
       ["Users", "Open Users. Kick removes someone for a set time. Suspend blocks the account until you press Restore. Ban is permanent until you press Unban."],
       ["Going live", "Open the Live page or Radio stream. Press Go live with voice, or paste a YouTube live link. Press End broadcast when done."],
       ["Song requests", "Listeners send requests on the Live page. DJs and admins can mark them played or remove them."],
-      ["Live chat", "The Live chat button appears while the station is live. Admins and DJs can delete any message with the × button."]
+      ["Live comments", "Comments show on the Live page while the station is live, and behind the Live comments button on other pages. Admins and DJs can delete any message with the × button."]
     ];
     body = `<div class="card"><span class="eyebrow">Guide</span><h3>How to edit the site</h3>${guide.map(([title, text]) => `<h4 style="margin:16px 0 4px">${title}</h4><p class="muted small">${text}</p>`).join("")}</div>`;
   }
@@ -2929,7 +2933,8 @@ window.addEventListener?.("beforeunload", (event) => {
 });
 
 /* ---------- live chat (shown only while the station is live) ---------- */
-let chatOpen = window.KK_PAGE === "live" && !!window.matchMedia?.("(min-width:761px)").matches;
+let chatOpen = false;
+let chatNode = null; // kept so typed text survives page re-renders
 
 function chatBuild() {
   const dock = document.createElement("div");
@@ -2942,11 +2947,15 @@ function chatBuild() {
     #kk-chat input{flex:1;min-width:0;font-size:16px;padding:6px 8px;color:#161616;background:#fff;border:1px solid #999;border-radius:8px}
     #kk-chat .del{border:0;background:none;color:#a00;cursor:pointer}
     @media (max-width:760px){body:has(#kk-yt.float) #kk-chat{bottom:calc(104px + min(360px,100vw - 24px) * .5625)}body:has(#kk-yt.float) #kk-chat .log{height:20vh}}
+    #kk-chat.inline{position:static;width:100%}
+    #kk-chat.inline .toggle{display:none}
+    #kk-chat.inline .box{box-shadow:none}
+    #kk-chat.inline .log{height:320px}
   </style>
-  <div class="box" hidden><b>Live chat</b><div class="log" aria-live="polite"></div>
-    <form><input maxlength="200" placeholder="Say something" aria-label="Chat message"><button class="btn sm primary">Send</button></form>
+  <div class="box" hidden><b>Live comments</b><div class="log" aria-live="polite"></div>
+    <form><input maxlength="200" placeholder="Write a comment" aria-label="Comment"><button class="btn sm primary">Send</button></form>
   </div>
-  <button type="button" class="btn primary toggle">Live chat</button>`;
+  <button type="button" class="btn primary toggle">Live comments</button>`;
   dock.querySelector(".toggle").onclick = () => {
     chatOpen = !chatOpen;
     chatSync();
@@ -2956,7 +2965,7 @@ function chatBuild() {
     const input = dock.querySelector("input");
     const body = input.value.trim();
     if (!body) return;
-    if (!me || accountBlocked(me)) return toast("Log in to chat.");
+    if (!me || accountBlocked(me)) return toast("Log in to comment.");
     const { error } = await SB.from("live_chat").insert({ body });
     if (error) return toast(/slow down/i.test(error.message) ? "Slow down a little." : "Message not sent.");
     input.value = "";
@@ -2973,18 +2982,26 @@ function chatBuild() {
 }
 
 async function chatSync() {
-  let dock = document.getElementById("kk-chat");
-  if (!SB || !S?.station?.live || systemLocked()) return void dock?.remove();
-  dock = dock || chatBuild();
-  dock.querySelector(".box").hidden = !chatOpen;
-  dock.querySelector(".toggle").textContent = chatOpen ? "Close chat" : "Live chat";
-  if (!chatOpen || document.hidden) return;
+  if (!SB || !S?.station?.live || systemLocked()) {
+    chatNode?.remove();
+    return;
+  }
+  chatNode = chatNode || chatBuild();
+  const dock = chatNode;
+  const slot = document.getElementById("chat-slot");
+  const inline = !!slot;
+  dock.classList.toggle("inline", inline);
+  const home = slot || document.body;
+  if (dock.parentNode !== home) home.appendChild(dock);
+  dock.querySelector(".box").hidden = !inline && !chatOpen;
+  dock.querySelector(".toggle").textContent = chatOpen ? "Close comments" : "Live comments";
+  if ((!inline && !chatOpen) || document.hidden) return;
   const since = new Date(Date.now() - 6 * 3600 * 1000).toISOString();
   const { data, error } = await SB.from("live_chat").select("*").gte("created_at", since).order("id", { ascending: false }).limit(50);
   const log = dock.querySelector(".log");
-  if (error) return void (log.textContent = "Chat is not available yet.");
+  if (error) return void (log.textContent = "Comments are not available yet.");
   const staff = !!me && ["dj", "admin", "developer"].includes(me.role);
-  const html = data.reverse().map((row) => `<p style="margin:6px 0"><b>${esc(row.name)}</b> ${esc(row.body)}${staff ? ` <button type="button" class="del" data-del="${Number(row.id)}" aria-label="Delete message">×</button>` : ""}</p>`).join("") || "<p>No messages yet.</p>";
+  const html = data.reverse().map((row) => `<p style="margin:6px 0"><b>${esc(row.name)}</b> ${esc(row.body)}${staff ? ` <button type="button" class="del" data-del="${Number(row.id)}" aria-label="Delete message">×</button>` : ""}</p>`).join("") || "<p>No comments yet.</p>";
   if (log.dataset.html === html) return;
   const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
   log.dataset.html = html;
