@@ -1408,7 +1408,7 @@ function partnerCard(partner) {
   return `<article class="card partner-card${partner.featured ? " featured" : ""}">
     <div class="partner-head">
       ${logo
-        ? `<span class="partner-logo has-img${String(partner.id).startsWith("static-") ? " dark" : ""}"><img src="${esc(logo)}" alt="${esc(partner.name)} logo" loading="lazy"></span>`
+        ? `<span class="partner-logo has-img${logo.startsWith("assets/partners/") ? " dark" : ""}"><img src="${esc(logo)}" alt="${esc(partner.name)} logo" loading="lazy"></span>`
         : `<span class="partner-logo" aria-hidden="true">${esc(partnerInitials(partner.name))}</span>`}
       <div class="partner-tags">
         <span class="pill">${esc(partnerKindLabel(partner.kind))}</span>
@@ -1776,6 +1776,7 @@ function vAdmin() {
     ["analytics", "Analytics"],
     ["stream", "Radio stream"],
     ["site", "Site content"],
+    ["help", "How to edit"],
     ["mod", `Moderation${queue.length ? ` (${queue.length})` : ""}`],
     ["partners", `Partners${partnerTotal ? ` (${partnerTotal})` : ""}`],
     ["users", "Users"],
@@ -1847,6 +1848,18 @@ function vAdmin() {
       </form>
       <p class="hint">Rate limit: more than 3 posts in one minute is rejected for every member. The spam rules are enforced in the database, not just the browser.</p>
     </div>`;
+  }
+  if (adminTab === "help") {
+    const guide = [
+      ["Home text, About and schedule", "Open Site content, type your changes, then press Save content. Schedule lines look like: 18-21 | Show title | Host | Description."],
+      ["Partners and their links", "Open Partners. Press Edit on a partner to change the name, description, link or logo, or use the form to add one. Links start with https://."],
+      ["Contents (mixes, videos, posts)", "Open the Contents page. Use Add content, or press Edit or Delete on an item."],
+      ["Events", "Open the Events page to add or delete events. To change one, delete it and add it again."],
+      ["Users", "Open Users. Kick removes someone for a set time. Suspend blocks the account until you press Restore. Ban is permanent until you press Unban."],
+      ["Going live", "Open Radio stream. Press Go live with voice, or paste a YouTube live link. Press End broadcast when done."],
+      ["Live chat", "The Live chat button appears while the station is live. Admins and DJs can delete any message with the × button."]
+    ];
+    body = `<div class="card"><span class="eyebrow">Guide</span><h3>How to edit the site</h3>${guide.map(([title, text]) => `<h4 style="margin:16px 0 4px">${title}</h4><p class="muted small">${text}</p>`).join("")}</div>`;
   }
   if (adminTab === "site") {
     const site = station.site || {};
@@ -2734,6 +2747,70 @@ window.addEventListener?.("beforeunload", (event) => {
   if (voiceMic) event.preventDefault();
 });
 
+/* ---------- live chat (shown only while the station is live) ---------- */
+let chatOpen = false;
+
+function chatBuild() {
+  const dock = document.createElement("div");
+  dock.id = "kk-chat";
+  dock.innerHTML = `<style>
+    #kk-chat{position:fixed;left:12px;bottom:calc(96px + env(safe-area-inset-bottom,0px));z-index:55;width:min(320px,calc(100vw - 24px));display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+    #kk-chat .box{width:100%;background:#fff;color:#161616;border:2px solid #161616;border-radius:12px;padding:10px;box-shadow:0 8px 30px #0005}
+    #kk-chat .log{height:min(240px,35vh);overflow-y:auto;font-size:14px;overflow-wrap:anywhere}
+    #kk-chat form{display:flex;gap:6px;margin-top:8px}
+    #kk-chat input{flex:1;min-width:0;font-size:16px;padding:6px 8px;color:#161616;background:#fff;border:1px solid #999;border-radius:8px}
+    #kk-chat .del{border:0;background:none;color:#a00;cursor:pointer}
+    @media (max-width:760px){body:has(#kk-yt) #kk-chat{bottom:calc(104px + min(360px,100vw - 24px) * .5625)}body:has(#kk-yt) #kk-chat .log{height:20vh}}
+  </style>
+  <div class="box" hidden><b>Live chat</b><div class="log" aria-live="polite"></div>
+    <form><input maxlength="200" placeholder="Say something" aria-label="Chat message"><button class="btn sm primary">Send</button></form>
+  </div>
+  <button type="button" class="btn primary toggle">Live chat</button>`;
+  dock.querySelector(".toggle").onclick = () => {
+    chatOpen = !chatOpen;
+    chatSync();
+  };
+  dock.querySelector("form").onsubmit = async (event) => {
+    event.preventDefault();
+    const input = dock.querySelector("input");
+    const body = input.value.trim();
+    if (!body) return;
+    if (!me || accountBlocked(me)) return toast("Log in to chat.");
+    const { error } = await SB.from("live_chat").insert({ body });
+    if (error) return toast(/slow down/i.test(error.message) ? "Slow down a little." : "Message not sent.");
+    input.value = "";
+    chatSync();
+  };
+  dock.querySelector(".log").onclick = async (event) => {
+    const id = event.target.dataset?.del;
+    if (!id) return;
+    await SB.from("live_chat").delete().eq("id", id);
+    chatSync();
+  };
+  document.body.appendChild(dock);
+  return dock;
+}
+
+async function chatSync() {
+  let dock = document.getElementById("kk-chat");
+  if (!SB || !S?.station?.live || systemLocked()) return void dock?.remove();
+  dock = dock || chatBuild();
+  dock.querySelector(".box").hidden = !chatOpen;
+  dock.querySelector(".toggle").textContent = chatOpen ? "Close chat" : "Live chat";
+  if (!chatOpen || document.hidden) return;
+  const since = new Date(Date.now() - 6 * 3600 * 1000).toISOString();
+  const { data, error } = await SB.from("live_chat").select("*").gte("created_at", since).order("id", { ascending: false }).limit(50);
+  const log = dock.querySelector(".log");
+  if (error) return void (log.textContent = "Chat is not available yet.");
+  const staff = !!me && ["dj", "admin", "developer"].includes(me.role);
+  const html = data.reverse().map((row) => `<p style="margin:6px 0"><b>${esc(row.name)}</b> ${esc(row.body)}${staff ? ` <button type="button" class="del" data-del="${Number(row.id)}" aria-label="Delete message">×</button>` : ""}</p>`).join("") || "<p>No messages yet.</p>";
+  if (log.dataset.html === html) return;
+  const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  log.dataset.html = html;
+  log.innerHTML = html;
+  if (atEnd) log.scrollTop = log.scrollHeight;
+}
+
 /* ---------- event wiring ---------- */
 const SB_ACTS = new Set(["like", "report", "delpost", "gdel", "join", "rsvp", "delevent", "golive", "tg", "modremove", "modclear", "ban", "pdel", "unban", "unkick", "cdel"]);
 
@@ -3545,6 +3622,7 @@ async function init() {
   }
   setInterval(tick, 1000);
   setInterval(pollLive, 30000);
+  setInterval(chatSync, 4000);
   if (playing) streamSync();
   const year = $("#year");
   if (year) year.textContent = new Date().getFullYear();
